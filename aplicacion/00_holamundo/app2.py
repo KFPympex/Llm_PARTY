@@ -1,24 +1,19 @@
-import requests
-import json
 import base64
+from pathlib import Path
 
-ruta = '/workspace/Party-Llm/bd.png'
+import requests
 
-# Leer la imagen y convertirla a Base64
-with open(ruta, 'rb') as image_file:
-    bdimg = base64.b64encode(image_file.read()).decode('utf-8')
+# bd.png está en la raíz del repositorio
+RUTA = Path(__file__).resolve().parents[2] / "bd.png"
+URI = "http://localhost:11434/api/generate"
 
-uri = 'http://localhost:11434/api/generate'
 data = {
     "model": "llava",
     "prompt": "Explain this image to me",
-    "images": [bdimg],  # Aquí agregamos la imagen en Base64
-    "stream": False
+    "images": [base64.b64encode(RUTA.read_bytes()).decode("utf-8")],
+    "stream": False,
 }
 
-
-response = requests.post(uri, json=data)
-response.raise_for_status() 
-response_data = response.json()  
-
-print(response_data['response'])
+response = requests.post(URI, json=data, timeout=120)
+response.raise_for_status()
+print(response.json()["response"])
