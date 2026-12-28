@@ -1,54 +1,52 @@
-import base64
-from PIL import Image
-from io import BytesIO
-import requests
+"""Convierte una petición en texto a SQL con Ollama y la ejecuta en una base de datos."""
+import os
+import re
+
 import pandas as pd
-from sqlalchemy import create_engine
+import requests
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, text
 
-# Decodificación de imágenes en base64
-def decode_base64_image(base64_str):
-    bd.png = base64.b64decode(base64_str)
-    image = Image.open(BytesIO(bd.png))
-    return image
+load_dotenv()
 
-# Generación de consultas SQL a partir de descripciones en texto usando la API de Ollama
-def generate_sql_from_text(text_description):
-    api_url = "http://localhost:11434/api/generate"  # Reemplaza con la URL real de la API de Ollama
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": "~/.ollama/id_ed25519.pub"  # Reemplaza con tu API key
-    }
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434/api/generate")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "tinyllama")
+
+
+def generar_sql(descripcion: str) -> str:
     payload = {
-        "prompt": f"Generate an SQL query based on the following description: {text_description}"
+        "model": OLLAMA_MODEL,
+        "prompt": f"Write one SQL SELECT query for this request. Answer only with the SQL: {descripcion}",
+        "stream": False,
     }
-    response = requests.post(api_url, json=payload, headers=headers)
-    response_data = response.json()
-    sql_query = response_data['sql_query']
-    return sql_query
+    response = requests.post(OLLAMA_URL, json=payload, timeout=120)
+    response.raise_for_status()
+    return limpiar_sql(response.json()["response"])
 
-# Interacción con la base de datos
-def query_database(sql_query, db_url):
-    # Crear una conexión a la base de datos
-    engine = create_engine(db_url)
-    with engine.connect() as connection:
-        df = pd.read_sql_query(sql_query, connection)
-    return df
 
-# Procesamiento de entrada del usuario
-def process_user_input(text_input, base64_image=None):
-    if base64_image:
-        image = decode_base64_image(base64_image)
-        # Aquí se podrían hacer operaciones con la imagen si es necesario
-        
-    sql_query = generate_sql_from_text(text_input)
-    db_url = 'https://replit.com/@KFPympex/vistas'  # URL de la base de datos
-    results_df = query_database(sql_query, db_url)
-    
-    return results_df
+def limpiar_sql(respuesta: str) -> str:
+    """Quita el formato Markdown y acepta solo una consulta SELECT.
 
-# Ejemplo de uso
-text_input = "Obtener todos los registros de la tabla usuarios donde la edad sea mayor a 30"
-base64_image = None  # Aquí iría la cadena en base64 de la imagen, si aplica
-results_df = process_user_input(text_input, base64_image)
+    El SQL lo escribe un modelo: no se debe ejecutar sin revisarlo. Este filtro es una ayuda,
+    la protección real es conectarse con un usuario de base de datos de solo lectura.
+    """
+    sql = re.sub(r"```(?:sql)?", "", respuesta, flags=re.IGNORECASE).strip().rstrip(";").strip()
+    if not re.match(r"select\b", sql, re.IGNORECASE) or ";" in sql:
+        raise ValueError(f"El modelo no devolvió una sola consulta SELECT: {sql!r}")
+    return sql
 
-print(results_df.head())
+
+def consultar(sql: str, db_url: str) -> pd.DataFrame:
+    with create_engine(db_url).connect() as connection:
+        return pd.read_sql_query(text(sql), connection)
+
+
+if __name__ == "__main__":
+    db_url = os.getenv("DATABASE_URL")
+    if not db_url:
+        raise SystemExit("Falta DATABASE_URL. Copia .env.example como .env y escribe la conexión.")
+
+    consulta = generar_sql("Obtener todos los registros de la tabla usuarios donde la edad sea mayor a 30")
+    print("SQL generado:", consulta)
+    if input("¿Ejecutarlo? (s/n): ").strip().lower() == "s":
+        print(consultar(consulta, db_url).head())
